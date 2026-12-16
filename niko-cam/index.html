@@ -43,6 +43,7 @@
     padding: 7px 14px; cursor: pointer; min-height: 36px;
   }
   .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #1a1405; font-weight: 600; }
+  .chip.all { font-weight: 700; font-size: 15px; padding: 7px 20px; border-width: 2px; margin-right: 6px; }
   .chip:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   main { padding: 6px 16px 24px; }
@@ -95,7 +96,7 @@
 </header>
 <main>
   <div class="grid" id="grid"></div>
-  <p class="empty" id="empty" hidden>Pick a room above.</p>
+  <p class="empty" id="empty" hidden>All cameras are off. Tap All or pick a room above.</p>
 </main>
 <footer>Click a camera to enlarge it. "Float" keeps it on top of your other windows.</footer>
 
@@ -127,8 +128,8 @@
     { alias: '65b15f1ac78ce', name: 'Cat Room',       group: 'cat' }
   ];
 
-  var STORE_KEY = 'nikocam.groups.v1';
-  var DEFAULT_GROUPS = ['small'];
+  var STORE_KEY = 'nikocam.groups.v2';
+  var DEFAULT_GROUPS = GROUPS.map(function (g) { return g.id; });
 
   var grid = document.getElementById('grid');
   var chipsEl = document.getElementById('chips');
@@ -337,19 +338,36 @@
     emptyEl.hidden = shown !== 0;
   }
 
+  var allBtn = document.createElement('button');
+  allBtn.type = 'button'; allBtn.className = 'chip all'; allBtn.textContent = 'All';
+  allBtn.title = 'Show every camera';
+  chipsEl.appendChild(allBtn);
+  var chipBtns = {};
+
+  function syncChips() {
+    GROUPS.forEach(function (g) {
+      chipBtns[g.id].setAttribute('aria-pressed', selected.indexOf(g.id) !== -1 ? 'true' : 'false');
+    });
+    allBtn.setAttribute('aria-pressed', selected.length === GROUPS.length ? 'true' : 'false');
+  }
+
+  allBtn.addEventListener('click', function () {
+    selected = selected.length === GROUPS.length ? [] : GROUPS.map(function (g) { return g.id; });
+    saveSelection(); syncChips(); render();
+  });
+
   GROUPS.forEach(function (g) {
     var b = document.createElement('button');
     b.type = 'button'; b.className = 'chip'; b.textContent = g.label;
-    b.setAttribute('aria-pressed', selected.indexOf(g.id) !== -1 ? 'true' : 'false');
+    chipBtns[g.id] = b;
     b.addEventListener('click', function () {
       var i = selected.indexOf(g.id);
       if (i === -1) selected.push(g.id); else selected.splice(i, 1);
-      b.setAttribute('aria-pressed', i === -1 ? 'true' : 'false');
-      saveSelection();
-      render();
+      saveSelection(); syncChips(); render();
     });
     chipsEl.appendChild(b);
   });
+  syncChips();
 
   // Watchdog: restart a camera whose picture has frozen.
   setInterval(function () {
