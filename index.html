@@ -58,7 +58,6 @@
   }
   .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #1a1405; font-weight: 600; }
   .chip.mine { margin-right: 6px; }
-  .chip.save { border-style: dashed; border-color: var(--accent); color: var(--accent); }
   .chip[hidden] { display: none; }
   .chip.all { font-weight: 700; font-size: 15px; padding: 7px 20px; border-width: 2px; margin-right: 6px; }
   .chip:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -73,7 +72,11 @@
     aspect-ratio: 16 / 9;
   }
   .cam.solo { grid-column: 1 / -1; order: -1 !important; max-height: calc(100vh - 90px); }
-  .cam { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform .12s, box-shadow .12s; }
+  .cam { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform .12s, box-shadow .12s, border-color .12s; }
+  @media (hover: hover) and (pointer: fine) {
+    .cam:hover { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+    .cam:hover video { cursor: grab; }
+  }
   .cam.dragging { outline: 3px solid var(--accent); outline-offset: -1px; transform: scale(.97); box-shadow: 0 10px 30px rgba(0,0,0,.6); z-index: 2; }
   .cam.dragging video { opacity: .75; }
   body.reordering, body.reordering .cam video { cursor: grabbing; }
@@ -121,7 +124,7 @@
   <div class="grid" id="grid"></div>
   <p class="empty" id="empty" hidden>All cameras are off. Tap All, My layout, or a room above.</p>
 </main>
-<footer>On a phone, tap a camera for full screen. On a computer, click to enlarge it or double-click for full screen. "Float" keeps it on top of your other windows. Drag a camera to rearrange them (on a phone, press and hold first, then drag). "Save as my layout" keeps the rooms and order on screen, and "My layout" always brings them back.</footer>
+<footer>On a phone, tap a camera for full screen. On a computer, click to enlarge it or double-click for full screen. "Float" keeps it on top of your other windows. Drag a camera to rearrange them (on a phone, press and hold first, then drag). Your order and rooms save automatically, and "My layout" brings them back after you tap All.</footer>
 
 <script>
 (function () {
@@ -207,6 +210,12 @@
   })();
   function currentOrder() { return order; }
   function currentGroups() { return allGroups.filter(function (g) { return selected.indexOf(g) !== -1; }); }
+  // Dragging cameras or switching rooms saves your layout automatically. "All" is a temporary view.
+  function saveLayout() {
+    if (!selected.length) return;
+    layout = { order: order.slice(), groups: currentGroups() };
+    writeJSON(LAYOUT_KEY, layout);
+  }
   function matchesLayout() {
     return !!layout && layout.order.join() === order.join() && layout.groups.join() === currentGroups().join();
   }
@@ -251,6 +260,7 @@
       if (drag.moved) {
         order = drag.seq;
         writeJSON(ORDER_KEY, order);
+        saveLayout();
         syncChips();
       }
       applyOrder();
@@ -493,7 +503,7 @@
   chipsEl.appendChild(allBtn);
   var mineBtn = document.createElement('button');
   mineBtn.type = 'button'; mineBtn.className = 'chip mine'; mineBtn.textContent = 'My layout';
-  mineBtn.title = 'Go back to your saved layout';
+  mineBtn.title = 'Go back to your rooms and camera order';
   mineBtn.addEventListener('click', function () {
     if (!layout) return;
     selected = layout.groups.slice();
@@ -502,14 +512,6 @@
     syncChips(); render();
   });
   chipsEl.appendChild(mineBtn);
-  var saveBtn = document.createElement('button');
-  saveBtn.type = 'button'; saveBtn.className = 'chip save'; saveBtn.textContent = 'Save as my layout';
-  saveBtn.title = 'Make what is on screen now your layout';
-  saveBtn.addEventListener('click', function () {
-    layout = { order: order.slice(), groups: currentGroups() };
-    writeJSON(LAYOUT_KEY, layout);
-    syncChips();
-  });
   var chipBtns = {};
 
   function syncChips() {
@@ -520,7 +522,6 @@
     var same = matchesLayout();
     mineBtn.hidden = !layout;
     mineBtn.setAttribute('aria-pressed', same ? 'true' : 'false');
-    saveBtn.hidden = same || selected.length === 0;
   }
 
   allBtn.addEventListener('click', function () {
@@ -535,11 +536,11 @@
     b.addEventListener('click', function () {
       var i = selected.indexOf(g.id);
       if (i === -1) selected.push(g.id); else selected.splice(i, 1);
-      saveSelection(); syncChips(); render();
+      saveSelection(); saveLayout(); syncChips(); render();
     });
     chipsEl.appendChild(b);
   });
-  chipsEl.appendChild(saveBtn);
+  if (!layout) saveLayout();
   syncChips();
 
   // Watchdog: restart a camera whose picture has frozen.
