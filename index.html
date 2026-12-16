@@ -2,6 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>
+// Move to the secure (https) address as soon as GitHub's certificate for the domain is ready.
+(function () {
+  var h = location.hostname;
+  if (location.protocol !== 'http:' || (h !== 'nikocam.live' && h !== 'www.nikocam.live')) return;
+  var target = 'https://nikocam.live' + location.pathname + location.search + location.hash;
+  if (!window.fetch) return;
+  fetch('https://nikocam.live/niko-logo.png?_=' + Date.now(), { mode: 'no-cors', cache: 'no-store' })
+    .then(function () { location.replace(target); })
+    .catch(function () {});
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="referrer" content="no-referrer">
