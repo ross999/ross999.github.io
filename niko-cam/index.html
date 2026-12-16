@@ -45,6 +45,8 @@
     padding: 7px 14px; cursor: pointer; min-height: 36px;
   }
   .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #1a1405; font-weight: 600; }
+  .chip.mine { margin-right: 6px; }
+  .chip[hidden] { display: none; }
   .chip.all { font-weight: 700; font-size: 15px; padding: 7px 20px; border-width: 2px; margin-right: 6px; }
   .chip:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -57,7 +59,11 @@
     border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
     aspect-ratio: 16 / 9;
   }
-  .cam.solo { grid-column: 1 / -1; order: -1; max-height: calc(100vh - 90px); }
+  .cam.solo { grid-column: 1 / -1; order: -1 !important; max-height: calc(100vh - 90px); }
+  .cam { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform .12s, box-shadow .12s; }
+  .cam.dragging { outline: 3px solid var(--accent); outline-offset: -1px; transform: scale(.97); box-shadow: 0 10px 30px rgba(0,0,0,.6); z-index: 2; }
+  .cam.dragging video { opacity: .75; }
+  body.reordering, body.reordering .cam video { cursor: grabbing; }
   .cam video { width: 100%; height: 100%; display: block; object-fit: contain; background: #000; cursor: pointer; }
   .cam .bar {
     position: absolute; left: 0; right: 0; bottom: 0;
@@ -102,7 +108,7 @@
   <div class="grid" id="grid"></div>
   <p class="empty" id="empty" hidden>All cameras are off. Tap All or pick a room above.</p>
 </main>
-<footer>Click a camera to enlarge it. "Float" keeps it on top of your other windows.</footer>
+<footer>Click a camera to enlarge it. "Float" keeps it on top of your other windows. Drag a camera to rearrange them (on a phone, press and hold first, then drag).</footer>
 
 <script>
 (function () {
@@ -153,6 +159,91 @@
     try { localStorage.setItem(STORE_KEY, JSON.stringify(selected)); } catch (e) {}
   }
   var selected = loadSelection();
+
+  // Camera order: the built-in order, or the one you made by dragging.
+  var ORDER_KEY = 'nikocam.order.v1';
+  var USE_ORDER_KEY = 'nikocam.useorder.v1';
+  var defaultOrder = CAMS.map(function (c) { return c.alias; });
+  var customOrder = (function () {
+    try {
+      var v = JSON.parse(localStorage.getItem(ORDER_KEY));
+      if (!Array.isArray(v)) return null;
+      v = v.filter(function (a, i) { return defaultOrder.indexOf(a) !== -1 && v.indexOf(a) === i; });
+      defaultOrder.forEach(function (a) { if (v.indexOf(a) === -1) v.push(a); });
+      return v;
+    } catch (e) { return null; }
+  })();
+  var useCustom = !!customOrder && (function () { try { return localStorage.getItem(USE_ORDER_KEY) !== '0'; } catch (e) { return true; } })();
+  function saveOrder() {
+    try {
+      localStorage.setItem(ORDER_KEY, JSON.stringify(customOrder));
+      localStorage.setItem(USE_ORDER_KEY, useCustom ? '1' : '0');
+    } catch (e) {}
+  }
+  function currentOrder() { return (useCustom && customOrder) ? customOrder : defaultOrder; }
+  function applyOrder(seq) {
+    seq = seq || currentOrder();
+    CAMS.forEach(function (cam) { if (cam.el) cam.el.style.order = seq.indexOf(cam.alias); });
+  }
+
+  // Dragging a camera to a new spot.
+  var drag = null;
+  var suppressClick = false;
+  function camFromEl(el) { for (var i = 0; i < CAMS.length; i++) if (CAMS[i].el === el) return CAMS[i]; return null; }
+  function beginDrag() {
+    drag.active = true;
+    drag.seq = currentOrder().slice();
+    CAMS.forEach(function (c) { if (c.el) c.el.classList.remove('solo'); });
+    drag.cam.el.classList.add('dragging');
+    document.body.classList.add('reordering');
+    if (drag.touch && navigator.vibrate) { try { navigator.vibrate(10); } catch (e) {} }
+  }
+  function moveDrag(x, y) {
+    var t = document.elementFromPoint(x, y);
+    t = t && t.closest ? t.closest('.cam') : null;
+    if (!t || t === drag.cam.el) return;
+    var target = camFromEl(t);
+    if (!target) return;
+    var seq = drag.seq;
+    var to = seq.indexOf(target.alias);
+    seq.splice(seq.indexOf(drag.cam.alias), 1);
+    seq.splice(to, 0, drag.cam.alias);
+    drag.moved = true;
+    applyOrder(seq);
+  }
+  function endDrag() {
+    if (!drag) return;
+    clearTimeout(drag.timer);
+    if (drag.active) {
+      drag.cam.el.classList.remove('dragging');
+      document.body.classList.remove('reordering');
+      suppressClick = true;
+      setTimeout(function () { suppressClick = false; }, 80);
+      if (drag.moved) {
+        customOrder = drag.seq;
+        useCustom = true;
+        saveOrder();
+        syncChips();
+      }
+      applyOrder();
+    }
+    drag = null;
+  }
+  document.addEventListener('pointermove', function (e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.active) {
+      var far = dx * dx + dy * dy > 100;
+      if (drag.touch) { if (far) endDrag(); return; }
+      if (!far) return;
+      beginDrag();
+    }
+    e.preventDefault();
+    moveDrag(e.clientX, e.clientY);
+  });
+  document.addEventListener('pointerup', function (e) { if (drag && e.pointerId === drag.id) endDrag(); });
+  document.addEventListener('pointercancel', function (e) { if (drag && e.pointerId === drag.id) endDrag(); });
+  document.addEventListener('touchmove', function (e) { if (drag && drag.active) e.preventDefault(); }, { passive: false });
 
   function loadHlsLib() {
     if (window.Hls) return Promise.resolve();
@@ -307,6 +398,7 @@
     el.appendChild(v); el.appendChild(bar);
 
     v.addEventListener('click', function () {
+      if (suppressClick) return;
       var on = !el.classList.contains('solo');
       CAMS.forEach(function (c) { if (c.el) c.el.classList.remove('solo'); });
       if (on) { el.classList.add('solo'); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
@@ -314,6 +406,17 @@
     v.addEventListener('playing', function () { if (cam.active) setState(cam, 'live', 'Live'); });
     v.addEventListener('waiting', function () { if (cam.active && cam.el.dataset.state === 'live') setState(cam, 'loading', 'Buffering'); });
     v.addEventListener('error', function () { if (cam.active && !cam.hls) retryLater(cam, 5000, 'Reconnecting'); });
+
+    el.addEventListener('pointerdown', function (e) {
+      if (drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      if (e.target.closest && e.target.closest('.btn')) return;
+      if (document.fullscreenElement || document.webkitFullscreenElement) return;
+      var touch = e.pointerType !== 'mouse';
+      drag = { cam: cam, id: e.pointerId, x: e.clientX, y: e.clientY, touch: touch, active: false, moved: false };
+      if (touch) drag.timer = setTimeout(function () { if (drag && drag.cam === cam && !drag.active) beginDrag(); }, 350);
+    });
+    el.addEventListener('dragstart', function (e) { e.preventDefault(); });
+    el.addEventListener('contextmenu', function (e) { if (drag) e.preventDefault(); });
 
     cam.el = el; cam.video = v; cam.statusEl = status;
     cam.lastTime = -1; cam.stuck = 0;
@@ -336,8 +439,7 @@
         grid.removeChild(cam.el);
       }
     });
-    // keep the listed order stable
-    CAMS.forEach(function (cam) { if (cam.el && cam.el.parentNode) grid.appendChild(cam.el); });
+    applyOrder();
     grid.classList.toggle('few', shown <= 2);
     emptyEl.hidden = shown !== 0;
   }
@@ -346,6 +448,15 @@
   allBtn.type = 'button'; allBtn.className = 'chip all'; allBtn.textContent = 'All';
   allBtn.title = 'Show every camera';
   chipsEl.appendChild(allBtn);
+  var mineBtn = document.createElement('button');
+  mineBtn.type = 'button'; mineBtn.className = 'chip mine'; mineBtn.textContent = 'My layout';
+  mineBtn.title = 'Switch between your arrangement and the original order';
+  mineBtn.addEventListener('click', function () {
+    if (!customOrder) return;
+    useCustom = !useCustom;
+    saveOrder(); syncChips(); applyOrder();
+  });
+  chipsEl.appendChild(mineBtn);
   var chipBtns = {};
 
   function syncChips() {
@@ -353,6 +464,8 @@
       chipBtns[g.id].setAttribute('aria-pressed', selected.indexOf(g.id) !== -1 ? 'true' : 'false');
     });
     allBtn.setAttribute('aria-pressed', selected.length === GROUPS.length ? 'true' : 'false');
+    mineBtn.hidden = !customOrder;
+    mineBtn.setAttribute('aria-pressed', useCustom ? 'true' : 'false');
   }
 
   allBtn.addEventListener('click', function () {
