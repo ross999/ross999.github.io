@@ -109,7 +109,7 @@
   <div class="grid" id="grid"></div>
   <p class="empty" id="empty" hidden>All cameras are off. Tap All, My layout, or a room above.</p>
 </main>
-<footer>Click a camera to enlarge it. "Float" keeps it on top of your other windows. Drag a camera to rearrange them (on a phone, press and hold first, then drag). "Save as my layout" keeps the rooms and order on screen, and "My layout" always brings them back.</footer>
+<footer>On a phone, tap a camera for full screen. On a computer, click to enlarge it or double-click for full screen. "Float" keeps it on top of your other windows. Drag a camera to rearrange them (on a phone, press and hold first, then drag). "Save as my layout" keeps the rooms and order on screen, and "My layout" always brings them back.</footer>
 
 <script>
 (function () {
@@ -413,12 +413,17 @@
     bar.appendChild(dot); bar.appendChild(name); bar.appendChild(status); bar.appendChild(btns);
     el.appendChild(v); el.appendChild(bar);
 
-    v.addEventListener('click', function () {
+    v.addEventListener('click', function (e) {
       if (suppressClick) return;
+      // On a phone or tablet a tap goes straight to full screen.
+      var touch = e.pointerType ? e.pointerType !== 'mouse' : (window.matchMedia && matchMedia('(hover: none) and (pointer: coarse)').matches);
+      if (touch) { toggleFull(cam); return; }
       var on = !el.classList.contains('solo');
       CAMS.forEach(function (c) { if (c.el) c.el.classList.remove('solo'); });
       if (on) { el.classList.add('solo'); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
     });
+    v.addEventListener('dblclick', function () { toggleFull(cam); });
+    v.addEventListener('webkitendfullscreen', function () { v.play().catch(function () {}); });
     v.addEventListener('playing', function () { if (cam.active) setState(cam, 'live', 'Live'); });
     v.addEventListener('waiting', function () { if (cam.active && cam.el.dataset.state === 'live') setState(cam, 'loading', 'Buffering'); });
     v.addEventListener('error', function () { if (cam.active && !cam.hls) retryLater(cam, 5000, 'Reconnecting'); });
