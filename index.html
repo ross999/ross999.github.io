@@ -370,13 +370,24 @@
     }
   }
 
+  var lastTouch = 0;
+  function markTouch() { lastTouch = Date.now(); }
+  document.addEventListener('touchstart', markTouch, { passive: true, capture: true });
+  document.addEventListener('pointerdown', function (e) { if (e.pointerType === 'touch' || e.pointerType === 'pen') markTouch(); }, true);
+  function isTouchTap() {
+    if (Date.now() - lastTouch < 1500) return true;
+    return !!(window.matchMedia && matchMedia('(hover: none) and (pointer: coarse)').matches);
+  }
+
   function toggleFull(cam) {
     var el = cam.el, v = cam.video;
     var cur = document.fullscreenElement || document.webkitFullscreenElement;
     if (cur) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
-    if (el.requestFullscreen) el.requestFullscreen().catch(function () {});
-    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-    else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();
+    var pageFs = document.fullscreenEnabled || document.webkitFullscreenEnabled;
+    function videoFs() { if (v.webkitEnterFullscreen) { try { v.webkitEnterFullscreen(); } catch (e) {} } }
+    if (pageFs && el.requestFullscreen) el.requestFullscreen().catch(videoFs);
+    else if (pageFs && el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    else videoFs();
   }
 
   function build(cam) {
@@ -416,8 +427,7 @@
     v.addEventListener('click', function (e) {
       if (suppressClick) return;
       // On a phone or tablet a tap goes straight to full screen.
-      var touch = e.pointerType ? e.pointerType !== 'mouse' : (window.matchMedia && matchMedia('(hover: none) and (pointer: coarse)').matches);
-      if (touch) { toggleFull(cam); return; }
+      if (isTouchTap()) { toggleFull(cam); return; }
       var on = !el.classList.contains('solo');
       CAMS.forEach(function (c) { if (c.el) c.el.classList.remove('solo'); });
       if (on) { el.classList.add('solo'); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
@@ -434,7 +444,7 @@
       if (document.fullscreenElement || document.webkitFullscreenElement) return;
       var touch = e.pointerType !== 'mouse';
       drag = { cam: cam, id: e.pointerId, x: e.clientX, y: e.clientY, touch: touch, active: false, moved: false };
-      if (touch) drag.timer = setTimeout(function () { if (drag && drag.cam === cam && !drag.active) beginDrag(); }, 350);
+      if (touch) drag.timer = setTimeout(function () { if (drag && drag.cam === cam && !drag.active) beginDrag(); }, 550);
     });
     el.addEventListener('dragstart', function (e) { e.preventDefault(); });
     el.addEventListener('contextmenu', function (e) { if (drag) e.preventDefault(); });
