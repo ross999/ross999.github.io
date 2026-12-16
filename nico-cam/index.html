@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Nico Cam">
+<meta name="theme-color" content="#14161a">
+<title>Nico Cam</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%90%B6%3C/text%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #14161a;
+    --panel: #1e2127;
+    --line: #2c3038;
+    --text: #eef0f3;
+    --muted: #9aa1ad;
+    --accent: #f2b544;
+    --live: #4cc38a;
+    --off: #6b7280;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body {
+    font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    -webkit-text-size-adjust: 100%;
+  }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
+    padding: 14px 16px 10px;
+  }
+  h1 { font-size: 20px; margin: 0; font-weight: 700; letter-spacing: -0.01em; }
+  h1 span { color: var(--muted); font-weight: 500; font-size: 14px; margin-left: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+  .chip {
+    font: inherit; font-size: 14px; color: var(--muted);
+    background: transparent; border: 1px solid var(--line); border-radius: 999px;
+    padding: 7px 14px; cursor: pointer; min-height: 36px;
+  }
+  .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #1a1405; font-weight: 600; }
+  .chip:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  main { padding: 6px 16px 24px; }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
+  .grid.few { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+
+  .cam {
+    position: relative; margin: 0; background: #000;
+    border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+    aspect-ratio: 16 / 9;
+  }
+  .cam.solo { grid-column: 1 / -1; order: -1; max-height: calc(100vh - 90px); }
+  .cam video { width: 100%; height: 100%; display: block; object-fit: contain; background: #000; cursor: pointer; }
+  .cam .bar {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    display: flex; align-items: center; gap: 8px;
+    padding: 22px 10px 8px;
+    background: linear-gradient(transparent, rgba(0,0,0,.72));
+    pointer-events: none;
+  }
+  .cam .name { font-weight: 600; font-size: 14px; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+  .cam .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--off); flex: none; }
+  .cam[data-state="live"] .dot { background: var(--live); }
+  .cam[data-state="loading"] .dot { background: var(--accent); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .cam .status { color: var(--muted); font-size: 12px; }
+  .cam .btns { margin-left: auto; display: flex; gap: 6px; pointer-events: auto; }
+  .btn {
+    font: inherit; font-size: 12px; font-weight: 600; color: var(--text);
+    background: rgba(30,33,39,.85); border: 1px solid rgba(255,255,255,.18); border-radius: 8px;
+    padding: 6px 10px; cursor: pointer; min-height: 32px;
+  }
+  .btn:hover { background: rgba(60,64,72,.95); }
+  .cam:fullscreen { border: 0; border-radius: 0; }
+  .cam:-webkit-full-screen { border: 0; border-radius: 0; }
+
+  .empty { color: var(--muted); padding: 40px 0; text-align: center; }
+  footer { color: var(--muted); font-size: 12px; padding: 0 16px 20px; }
+  @media (max-width: 520px) {
+    .chips { margin-left: 0; }
+    main { padding: 6px 10px 20px; }
+    header { padding: 12px 10px 8px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Nico Cam <span>Bayside North Port</span></h1>
+  <div class="chips" id="chips" role="group" aria-label="Rooms to show"></div>
+</header>
+<main>
+  <div class="grid" id="grid"></div>
+  <p class="empty" id="empty" hidden>Pick a room above.</p>
+</main>
+<footer>Click a camera to enlarge it. "Float" keeps it on top of your other windows.</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  var API = 'https://ipcamlive.com/player/getcamerastreamstate.php';
+
+  var GROUPS = [
+    { id: 'small',     label: 'Small dogs' },
+    { id: 'large',     label: 'Large dogs' },
+    { id: 'courtyard', label: 'Courtyard' },
+    { id: 'backyard',  label: 'Backyard' },
+    { id: 'cat',       label: 'Cat room' }
+  ];
+
+  var CAMS = [
+    { alias: '65b15ba973eba', name: 'Indoor Small 1', group: 'small' },
+    { alias: '65b15bf729867', name: 'Indoor Small 2', group: 'small' },
+    { alias: '65b15ac72bb44', name: 'Indoor Large 1', group: 'large' },
+    { alias: '65b15b5e0762f', name: 'Indoor Large 2', group: 'large' },
+    { alias: '6602db8aae071', name: 'Courtyard 1',    group: 'courtyard' },
+    { alias: '65b15699df5ad', name: 'Courtyard 2',    group: 'courtyard' },
+    { alias: '65b158349a137', name: 'Courtyard 3',    group: 'courtyard' },
+    { alias: '65c39cd891812', name: 'Backyard 1',     group: 'backyard' },
+    { alias: '65b159d482583', name: 'Backyard 2',     group: 'backyard' },
+    { alias: '65b15a7a18d7f', name: 'Backyard 3',     group: 'backyard' },
+    { alias: '65b15f1ac78ce', name: 'Cat Room',       group: 'cat' }
+  ];
+
+  var STORE_KEY = 'nicocam.groups.v1';
+  var DEFAULT_GROUPS = ['small'];
+
+  var grid = document.getElementById('grid');
+  var chipsEl = document.getElementById('chips');
+  var emptyEl = document.getElementById('empty');
+  var probe = document.createElement('video');
+  var nativeHls = !!probe.canPlayType('application/vnd.apple.mpegurl');
+  var hlsLoading = null;
+
+  function loadSelection() {
+    try {
+      var v = JSON.parse(localStorage.getItem(STORE_KEY));
+      if (Array.isArray(v)) return v.filter(function (g) { return GROUPS.some(function (x) { return x.id === g; }); });
+    } catch (e) {}
+    return DEFAULT_GROUPS.slice();
+  }
+  function saveSelection() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(selected)); } catch (e) {}
+  }
+  var selected = loadSelection();
+
+  function loadHlsLib() {
+    if (window.Hls) return Promise.resolve();
+    if (!hlsLoading) {
+      hlsLoading = new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.src = 'hls.light.min.js';
+        s.onload = resolve;
+        s.onerror = function () { hlsLoading = null; reject(new Error('player failed to load')); };
+        document.head.appendChild(s);
+      });
+    }
+    return hlsLoading;
+  }
+
+  function setState(cam, state, text) {
+    cam.el.dataset.state = state;
+    cam.statusEl.textContent = text || '';
+  }
+
+  function teardown(cam) {
+    clearTimeout(cam.retry);
+    cam.retry = null;
+    cam.token = (cam.token || 0) + 1;
+    if (cam.hls) { try { cam.hls.destroy(); } catch (e) {} cam.hls = null; }
+    if (cam.video.getAttribute('src')) { cam.video.removeAttribute('src'); cam.video.load(); }
+    cam.lastTime = -1;
+    cam.stuck = 0;
+  }
+
+  function retryLater(cam, ms, text) {
+    setState(cam, 'off', text);
+    clearTimeout(cam.retry);
+    cam.retry = setTimeout(function () { if (cam.active) start(cam); }, ms);
+  }
+
+  function start(cam) {
+    teardown(cam);
+    cam.active = true;
+    var token = cam.token;
+    setState(cam, 'loading', 'Connecting');
+    var url = API + '?alias=' + encodeURIComponent(cam.alias) + '&_=' + Date.now();
+    fetch(url, { cache: 'no-store', referrerPolicy: 'no-referrer' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (token !== cam.token || !cam.active) return;
+        var d = data && data.details;
+        if (!d || String(d.streamavailable) !== '1' || !d.address || !d.streamid) {
+          retryLater(cam, 20000, 'Camera offline');
+          return;
+        }
+        var base = String(d.address).replace(/^http:/, 'https:') + 'streams/' + d.streamid + '/';
+        cam.video.poster = base + 'snapshot.jpg?_=' + Date.now();
+        attach(cam, base + 'stream.m3u8', token);
+      })
+      .catch(function () {
+        if (token !== cam.token || !cam.active) return;
+        retryLater(cam, 10000, 'Retrying');
+      });
+  }
+
+  function attach(cam, src, token) {
+    var v = cam.video;
+    if (nativeHls) {
+      v.src = src;
+      v.play().catch(function () {});
+      return;
+    }
+    loadHlsLib().then(function () {
+      if (token !== cam.token || !cam.active) return;
+      if (!window.Hls || !window.Hls.isSupported()) { setState(cam, 'off', 'Browser not supported'); return; }
+      var hls = new window.Hls({ liveSyncDurationCount: 3, liveMaxLatencyDurationCount: 8, enableWorker: true });
+      cam.hls = hls;
+      hls.on(window.Hls.Events.ERROR, function (evt, data) {
+        if (!data || !data.fatal || token !== cam.token) return;
+        retryLater(cam, 5000, 'Reconnecting');
+        try { hls.destroy(); } catch (e) {}
+        cam.hls = null;
+      });
+      hls.loadSource(src);
+      hls.attachMedia(v);
+      v.play().catch(function () {});
+    }).catch(function () {
+      if (token !== cam.token) return;
+      retryLater(cam, 10000, 'Retrying');
+    });
+  }
+
+  function stop(cam) {
+    cam.active = false;
+    teardown(cam);
+    setState(cam, 'off', '');
+  }
+
+  function isFloating(cam) {
+    var v = cam.video;
+    return document.pictureInPictureElement === v || v.webkitPresentationMode === 'picture-in-picture';
+  }
+
+  function toggleFloat(cam) {
+    var v = cam.video;
+    if (typeof v.webkitSetPresentationMode === 'function' && v.webkitSupportsPresentationMode &&
+        v.webkitSupportsPresentationMode('picture-in-picture')) {
+      v.webkitSetPresentationMode(isFloating(cam) ? 'inline' : 'picture-in-picture');
+    } else if (document.pictureInPictureEnabled && v.requestPictureInPicture) {
+      if (document.pictureInPictureElement === v) document.exitPictureInPicture();
+      else v.requestPictureInPicture().catch(function () {});
+    }
+  }
+
+  function toggleFull(cam) {
+    var el = cam.el, v = cam.video;
+    var cur = document.fullscreenElement || document.webkitFullscreenElement;
+    if (cur) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+    if (el.requestFullscreen) el.requestFullscreen().catch(function () {});
+    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();
+  }
+
+  function build(cam) {
+    var el = document.createElement('figure');
+    el.className = 'cam';
+    el.dataset.state = 'off';
+
+    var v = document.createElement('video');
+    v.muted = true; v.autoplay = true; v.playsInline = true;
+    v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('autoplay', '');
+    v.setAttribute('aria-label', cam.name + ' live camera');
+
+    var bar = document.createElement('figcaption');
+    bar.className = 'bar';
+    var dot = document.createElement('span'); dot.className = 'dot';
+    var name = document.createElement('span'); name.className = 'name'; name.textContent = cam.name;
+    var status = document.createElement('span'); status.className = 'status';
+    var btns = document.createElement('span'); btns.className = 'btns';
+
+    var canFloat = (typeof v.webkitSetPresentationMode === 'function') ||
+                   (document.pictureInPictureEnabled && !!v.requestPictureInPicture);
+    if (canFloat) {
+      var bf = document.createElement('button');
+      bf.className = 'btn'; bf.type = 'button'; bf.textContent = 'Float';
+      bf.title = 'Keep this camera on top of other windows';
+      bf.addEventListener('click', function (e) { e.stopPropagation(); toggleFloat(cam); });
+      btns.appendChild(bf);
+    }
+    var bx = document.createElement('button');
+    bx.className = 'btn'; bx.type = 'button'; bx.textContent = 'Full screen';
+    bx.addEventListener('click', function (e) { e.stopPropagation(); toggleFull(cam); });
+    btns.appendChild(bx);
+
+    bar.appendChild(dot); bar.appendChild(name); bar.appendChild(status); bar.appendChild(btns);
+    el.appendChild(v); el.appendChild(bar);
+
+    v.addEventListener('click', function () {
+      var on = !el.classList.contains('solo');
+      CAMS.forEach(function (c) { if (c.el) c.el.classList.remove('solo'); });
+      if (on) { el.classList.add('solo'); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+    });
+    v.addEventListener('playing', function () { if (cam.active) setState(cam, 'live', 'Live'); });
+    v.addEventListener('waiting', function () { if (cam.active && cam.el.dataset.state === 'live') setState(cam, 'loading', 'Buffering'); });
+    v.addEventListener('error', function () { if (cam.active && !cam.hls) retryLater(cam, 5000, 'Reconnecting'); });
+
+    cam.el = el; cam.video = v; cam.statusEl = status;
+    cam.lastTime = -1; cam.stuck = 0;
+    return el;
+  }
+
+  function render() {
+    var shown = 0;
+    CAMS.forEach(function (cam) {
+      var want = selected.indexOf(cam.group) !== -1;
+      if (want) {
+        shown++;
+        if (!cam.el) build(cam);
+        if (!cam.el.parentNode) grid.appendChild(cam.el);
+        if (!cam.active) start(cam);
+      } else if (cam.el && cam.el.parentNode) {
+        if (isFloating(cam)) { shown++; return; }
+        stop(cam);
+        cam.el.classList.remove('solo');
+        grid.removeChild(cam.el);
+      }
+    });
+    // keep the listed order stable
+    CAMS.forEach(function (cam) { if (cam.el && cam.el.parentNode) grid.appendChild(cam.el); });
+    grid.classList.toggle('few', shown <= 2);
+    emptyEl.hidden = shown !== 0;
+  }
+
+  GROUPS.forEach(function (g) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = g.label;
+    b.setAttribute('aria-pressed', selected.indexOf(g.id) !== -1 ? 'true' : 'false');
+    b.addEventListener('click', function () {
+      var i = selected.indexOf(g.id);
+      if (i === -1) selected.push(g.id); else selected.splice(i, 1);
+      b.setAttribute('aria-pressed', i === -1 ? 'true' : 'false');
+      saveSelection();
+      render();
+    });
+    chipsEl.appendChild(b);
+  });
+
+  // Watchdog: restart a camera whose picture has frozen.
+  setInterval(function () {
+    if (document.hidden) return;
+    CAMS.forEach(function (cam) {
+      if (!cam.active || cam.retry) return;
+      var t = cam.video.currentTime;
+      if (t === cam.lastTime) {
+        cam.stuck++;
+        if (cam.stuck >= 3) start(cam);
+      } else {
+        cam.stuck = 0;
+        cam.lastTime = t;
+      }
+    });
+  }, 6000);
+
+  // Stop streaming when the page is in the background, unless a camera is floating.
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      setTimeout(function () {
+        if (!document.hidden) return;
+        CAMS.forEach(function (cam) { if (cam.active && !isFloating(cam)) { teardown(cam); cam.paused = true; setState(cam, 'off', 'Paused'); } });
+      }, 4000);
+    } else {
+      CAMS.forEach(function (cam) { if (cam.active && cam.paused) { cam.paused = false; start(cam); } });
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
