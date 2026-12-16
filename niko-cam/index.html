@@ -46,6 +46,7 @@
   }
   .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #1a1405; font-weight: 600; }
   .chip.mine { margin-right: 6px; }
+  .chip.save { border-style: dashed; border-color: var(--accent); color: var(--accent); }
   .chip[hidden] { display: none; }
   .chip.all { font-weight: 700; font-size: 15px; padding: 7px 20px; border-width: 2px; margin-right: 6px; }
   .chip:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -106,9 +107,9 @@
 </header>
 <main>
   <div class="grid" id="grid"></div>
-  <p class="empty" id="empty" hidden>All cameras are off. Tap All or pick a room above.</p>
+  <p class="empty" id="empty" hidden>All cameras are off. Tap All, My layout, or a room above.</p>
 </main>
-<footer>Click a camera to enlarge it. "Float" keeps it on top of your other windows. Drag a camera to rearrange them (on a phone, press and hold first, then drag).</footer>
+<footer>Click a camera to enlarge it. "Float" keeps it on top of your other windows. Drag a camera to rearrange them (on a phone, press and hold first, then drag). "Save as my layout" keeps the rooms and order on screen, and "My layout" always brings them back.</footer>
 
 <script>
 (function () {
@@ -160,29 +161,45 @@
   }
   var selected = loadSelection();
 
-  // Camera order: the built-in order, or the one you made by dragging.
+  // The order on screen now, plus "My layout": a saved snapshot of the order and which rooms are on.
   var ORDER_KEY = 'nikocam.order.v1';
-  var USE_ORDER_KEY = 'nikocam.useorder.v1';
+  var LAYOUT_KEY = 'nikocam.layout.v1';
+  var OLD_USE_KEY = 'nikocam.useorder.v1';
   var defaultOrder = CAMS.map(function (c) { return c.alias; });
-  var customOrder = (function () {
-    try {
-      var v = JSON.parse(localStorage.getItem(ORDER_KEY));
-      if (!Array.isArray(v)) return null;
-      v = v.filter(function (a, i) { return defaultOrder.indexOf(a) !== -1 && v.indexOf(a) === i; });
-      defaultOrder.forEach(function (a) { if (v.indexOf(a) === -1) v.push(a); });
-      return v;
-    } catch (e) { return null; }
-  })();
-  var useCustom = !!customOrder && (function () { try { return localStorage.getItem(USE_ORDER_KEY) !== '0'; } catch (e) { return true; } })();
-  function saveOrder() {
-    try {
-      localStorage.setItem(ORDER_KEY, JSON.stringify(customOrder));
-      localStorage.setItem(USE_ORDER_KEY, useCustom ? '1' : '0');
-    } catch (e) {}
+  var allGroups = GROUPS.map(function (g) { return g.id; });
+  function readJSON(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+  function writeJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function cleanOrder(v) {
+    if (!Array.isArray(v)) return null;
+    v = v.filter(function (a, i) { return defaultOrder.indexOf(a) !== -1 && v.indexOf(a) === i; });
+    defaultOrder.forEach(function (a) { if (v.indexOf(a) === -1) v.push(a); });
+    return v;
   }
-  function currentOrder() { return (useCustom && customOrder) ? customOrder : defaultOrder; }
+  function cleanGroups(v) {
+    if (!Array.isArray(v)) return null;
+    return allGroups.filter(function (g) { return v.indexOf(g) !== -1; });
+  }
+  var order = cleanOrder(readJSON(ORDER_KEY)) || defaultOrder.slice();
+  var layout = (function () {
+    var v = readJSON(LAYOUT_KEY);
+    if (v && cleanOrder(v.order) && cleanGroups(v.groups)) return { order: cleanOrder(v.order), groups: cleanGroups(v.groups) };
+    // One-time carry-over from the first version, where dragging alone made "My layout".
+    var oldUse = null;
+    try { oldUse = localStorage.getItem(OLD_USE_KEY); localStorage.removeItem(OLD_USE_KEY); } catch (e) {}
+    var oldOrder = cleanOrder(readJSON(ORDER_KEY));
+    if (oldUse === null || !oldOrder) return null;
+    var made = { order: oldOrder, groups: allGroups.slice() };
+    writeJSON(LAYOUT_KEY, made);
+    if (oldUse === '0') { order = defaultOrder.slice(); writeJSON(ORDER_KEY, order); }
+    return made;
+  })();
+  function currentOrder() { return order; }
+  function currentGroups() { return allGroups.filter(function (g) { return selected.indexOf(g) !== -1; }); }
+  function matchesLayout() {
+    return !!layout && layout.order.join() === order.join() && layout.groups.join() === currentGroups().join();
+  }
   function applyOrder(seq) {
-    seq = seq || currentOrder();
+    seq = seq || order;
     CAMS.forEach(function (cam) { if (cam.el) cam.el.style.order = seq.indexOf(cam.alias); });
   }
 
@@ -220,9 +237,8 @@
       suppressClick = true;
       setTimeout(function () { suppressClick = false; }, 80);
       if (drag.moved) {
-        customOrder = drag.seq;
-        useCustom = true;
-        saveOrder();
+        order = drag.seq;
+        writeJSON(ORDER_KEY, order);
         syncChips();
       }
       applyOrder();
@@ -450,13 +466,23 @@
   chipsEl.appendChild(allBtn);
   var mineBtn = document.createElement('button');
   mineBtn.type = 'button'; mineBtn.className = 'chip mine'; mineBtn.textContent = 'My layout';
-  mineBtn.title = 'Switch between your arrangement and the original order';
+  mineBtn.title = 'Go back to your saved layout';
   mineBtn.addEventListener('click', function () {
-    if (!customOrder) return;
-    useCustom = !useCustom;
-    saveOrder(); syncChips(); applyOrder();
+    if (!layout) return;
+    selected = layout.groups.slice();
+    order = layout.order.slice();
+    saveSelection(); writeJSON(ORDER_KEY, order);
+    syncChips(); render();
   });
   chipsEl.appendChild(mineBtn);
+  var saveBtn = document.createElement('button');
+  saveBtn.type = 'button'; saveBtn.className = 'chip save'; saveBtn.textContent = 'Save as my layout';
+  saveBtn.title = 'Make what is on screen now your layout';
+  saveBtn.addEventListener('click', function () {
+    layout = { order: order.slice(), groups: currentGroups() };
+    writeJSON(LAYOUT_KEY, layout);
+    syncChips();
+  });
   var chipBtns = {};
 
   function syncChips() {
@@ -464,12 +490,14 @@
       chipBtns[g.id].setAttribute('aria-pressed', selected.indexOf(g.id) !== -1 ? 'true' : 'false');
     });
     allBtn.setAttribute('aria-pressed', selected.length === GROUPS.length ? 'true' : 'false');
-    mineBtn.hidden = !customOrder;
-    mineBtn.setAttribute('aria-pressed', useCustom ? 'true' : 'false');
+    var same = matchesLayout();
+    mineBtn.hidden = !layout;
+    mineBtn.setAttribute('aria-pressed', same ? 'true' : 'false');
+    saveBtn.hidden = same || selected.length === 0;
   }
 
   allBtn.addEventListener('click', function () {
-    selected = selected.length === GROUPS.length ? [] : GROUPS.map(function (g) { return g.id; });
+    selected = allGroups.slice();
     saveSelection(); syncChips(); render();
   });
 
@@ -484,6 +512,7 @@
     });
     chipsEl.appendChild(b);
   });
+  chipsEl.appendChild(saveBtn);
   syncChips();
 
   // Watchdog: restart a camera whose picture has frozen.
